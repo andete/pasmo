@@ -1,0 +1,31 @@
+# Output of an in-tree ./configure && make
+/Makefile
+config.log
+config.status
+.deps/
+*.o
+/pasmo
+
+# Output of make check
+/test_token
+/test_asm
+*.log
+*.trs
+asmtested.bin
+asmtested.sym
+asmtested.hex
+black.tap
+black.tzx
+black.cdt
+black.p3d
+black.ams
+
+# Coverage (do_conf_cover / gen_cover)
+*.gcda
+*.gcno
+app.info
+cov_html/
+
+# IDEs
+.idea/
+cmake-build-*/
