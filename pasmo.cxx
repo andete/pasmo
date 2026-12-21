@@ -8,6 +8,7 @@
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
+#include <cstdio>
 
 using std::cout;
 using std::cerr;
@@ -320,7 +321,17 @@ int doit(Asm & assembler, int argc, char * * argv)
         throw runtime_error("Error creating object file");
 
 
-    (assembler.* option.getemit() ) (out);
+    // Do not leave a truncated object file behind on errors.
+    try
+    {
+        (assembler.* option.getemit() ) (out);
+    }
+    catch (...)
+    {
+        out.close();
+        std::remove(option.getfileout().c_str() );
+        throw;
+    }
 
     out.close();
 

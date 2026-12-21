@@ -886,6 +886,7 @@ public:
     int currentpass() const;
 
     // Object file generation.
+    size_t getfullcodesize() const;
     address getcodesize() const;
     address getminused() const;
     bool hasentrypoint() const;
@@ -918,6 +919,9 @@ private:
 
     void gendata(byte data);
     void gendataword(address dataword);
+    void setcurrent(address addr);
+    void skipdata(address count);
+    void passlimit();
 
     void showcode(const std::string & instruction);
     void gencode(byte code);
@@ -1131,6 +1135,12 @@ private:
     byte mem [65536];
     address base;
     address current;
+    // current has run past FFFF and wrapped to 0: the next byte
+    // emitted or reserved would be beyond the 64KB address space.
+    bool wrapped;
+    // First line of the pass where the 64KB limit was passed.
+    bool limitpassed;
+    size_t limitpassedline;
     address currentinstruction;
     address minused;
     address maxused;
@@ -1454,6 +1464,9 @@ Asm::In::In() :
     debugtype(NoDebug),
     base(0),
     current(0),
+    wrapped(false),
+    limitpassed(false),
+    limitpassedline(0),
     currentinstruction(0),
     minused(65535),
     maxused(0),
@@ -1482,6 +1495,9 @@ Asm::In::In(const Asm::In & in) :
     debugtype(in.debugtype),
     base(0),
     current(0),
+    wrapped(false),
+    limitpassed(false),
+    limitpassedline(0),
     currentinstruction(0),
     minused(65535),
     maxused(0),
@@ -1530,7 +1546,7 @@ void Asm::In::setbase(address addr)
     cerr << "setbase " << addr << '\n';
     #endif
     base = addr;
-    current = addr;
+    setcurrent(addr);
     currentinstruction = addr;
 }
 
@@ -1638,14 +1654,47 @@ address Asm::In::peekword(address addr) const
     return makeword(mem[addr], mem[addr + 1] );
 }
 
+void Asm::In::setcurrent(address addr)
+{
+    current = addr;
+    wrapped = false;
+}
+
+void Asm::In::passlimit()
+{
+    // Remember only the first place, the error is reported
+    // after the last pass.
+    if (! limitpassed)
+    {
+        limitpassed = true;
+        limitpassedline = getline();
+    }
+}
+
 void Asm::In::gendata(byte data)
 {
+    if (wrapped)
+        passlimit();
     if (current < minused)
         minused = current;
     if (current > maxused)
         maxused = current;
     mem [current] = data;
     ++current;
+    if (current == 0)
+        wrapped = true;
+}
+
+void Asm::In::skipdata(address count)
+{
+    // Reserve count bytes without emitting them.
+    if (count == 0)
+        return;
+    if (wrapped || count > 0x10000UL - current)
+        passlimit();
+    current = static_cast <address> (current + count);
+    if (current == 0)
+        wrapped = true;
 }
 
 void Asm::In::gendataword(address dataword)
@@ -1686,10 +1735,7 @@ void Asm::In::showcode(const std::string & instruction)
     }
     * pout << '\n';
 
-    // Check that the 64KB limit has not been exceeded in the
-    // middle of an instruction.
-    if (posend != 0 && posend < currentinstruction)
-        emitwarning("64KB limit passed inside instruction");
+    // Passing the 64KB limit is detected in gendata and skipdata.
 }
 
 void Asm::In::gencode(byte code)
@@ -2588,7 +2634,8 @@ void Asm::In::dopass()
 
     mapvar.clearDefl();
 
-    current = base;
+    setcurrent(base);
+    limitpassed = false;
     iflevel = 0;
     ifstack.resize(0);
 
@@ -2653,6 +2700,11 @@ void Asm::In::processfile()
             setpass(3);
             dopass();
         }
+        // Code or reserved space past FFFF wraps around to 0000
+        // and gives a wrong image: that is an error.
+        if (limitpassed)
+            throw AsmError(limitpassedline,
+                "64KB limit passed, code or data beyond FFFF");
         check();
 
         // Keep pout pointing to something valid.
@@ -2944,7 +2996,7 @@ void Asm::In::parseORG(Tokenizer & tz, const std::string & label)
 {
     Token tok = tz.gettoken();
     address org = parseexpr(true, tok, tz);
-    current = org;
+    setcurrent(org);
 
     * pout << "\t\tORG " << hex4(org) << '\n';
 
@@ -5387,7 +5439,7 @@ void Asm::In::parseDEFB(Tokenizer & tz)
             }
             break;
         case TypeQuestion:
-            ++current;
+            skipdata(1);
             ++count;
             break;
         default:
@@ -5414,7 +5466,7 @@ void Asm::In::parseDEFW(Tokenizer & tz)
         switch (tok.type() )
         {
         case TypeQuestion:
-            current += 2;
+            skipdata(2);
             ++count;
             break;
           default:
@@ -5458,7 +5510,7 @@ void Asm::In::parseDEFS(Tokenizer & tz)
             gendata(value);
     }
     else
-        current += count;
+        skipdata(count);
 
     ostringstream oss;
     oss << "DEFS of " << count << " bytes ";
@@ -6179,9 +6231,22 @@ void Asm::In::message_emit(const std::string & type) const
             '\n';
 }
 
+size_t Asm::In::getfullcodesize() const
+{
+    if (minused > maxused)
+        return 0;
+    return size_t(maxused) - minused + 1;
+}
+
 address Asm::In::getcodesize() const
 {
-    return maxused - minused + 1;
+    // The length fields of the headered formats are 16 bits:
+    // a full 64KB image does not fit in them.
+    const size_t size = getfullcodesize();
+    if (size > 0xFFFF)
+        throw runtime_error(
+            "Code is 64KB, too big for this output format");
+    return static_cast <address> (size);
 }
 
 address Asm::In::getminused() const
@@ -6201,7 +6266,8 @@ address Asm::In::getentrypoint() const
 
 void Asm::In::writebincode(std::ostream & out) const
 {
-    out.write(reinterpret_cast<const char *>(mem + minused), getcodesize());
+    out.write(reinterpret_cast<const char *>(mem + minused),
+        getfullcodesize() );
 }
 
 void Asm::In::emithex(std::ostream & out)

@@ -36,7 +36,7 @@ assemble_failed ()
     ok $((! $?)) "Assemble failed $prog"
 }
 
-echo '1..42'
+echo '1..54'
 
 ${PASMO} all.asm $BIN
 cmp -s $BIN all.check
@@ -165,5 +165,32 @@ ok $? 'Generate amsdos with name'
 ${PASMO} incbin_test.asm $BIN
 cmp -s $BIN all.check
 ok $? 'Assembled incbin_test.asm'
+
+# 64KB limit: passing FFFF is an error and writes no object file.
+
+for t in limit64_ds_test limit64_db_test limit64_instr_test limit64_dsq_test
+do
+    rm -f $BIN
+    ${PASMO} --bin $t.asm $BIN
+    ok $((! $?)) "Assemble failed $t.asm"
+    test ! -e $BIN
+    ok $? "No object file for $t.asm"
+done
+
+${PASMO} --bin limit64_ok_test.asm $BIN
+test $? -eq 0 && test $(wc -c < $BIN) -eq 8192
+ok $? 'Assembled limit64_ok_test.asm up to FFFF'
+
+${PASMO} --bin limit64_full_test.asm $BIN
+test $? -eq 0 && test $(wc -c < $BIN) -eq 65536
+ok $? 'Assembled limit64_full_test.asm, full 64KB'
+
+rm -f black.tap
+${PASMO} --tap limit64_full_test.asm black.tap
+test $? -ne 0 && test ! -e black.tap
+ok $? 'Full 64KB does not fit tap, no object file'
+
+${PASMO} --bin limit64_ok_test.asm $BIN 2>&1 | grep -q 64KB
+ok $((! $?)) 'No 64KB message for limit64_ok_test.asm'
 
 # End
