@@ -36,7 +36,7 @@ assemble_failed ()
     ok $((! $?)) "Assemble failed $prog"
 }
 
-echo '1..61'
+echo '1..72'
 
 ${PASMO} all.asm $BIN
 cmp -s $BIN all.check
@@ -215,5 +215,19 @@ ok $? 'Assembled overwrite_ok_test.asm with --no-overwrite'
 ${PASMO} --no-overwrite --bin overwrite_code_test.asm $BIN 2>&1 |
     grep -q 'Address 0001 already emitted on line 4 of file overwrite_code_test.asm, emitted again  on line 7 of file overwrite_code_test.asm'
 ok $? 'Overwrite error names both lines'
+
+# Values out of range are errors, not silently truncated.
+
+for t in range_db_test range_neg_test range_ld_test range_fwd_test \
+    range_ixn_test range_port_test range_ds_test range_offset_test \
+    range_number_test range_decimal_test
+do
+    ${PASMO} --bin $t.asm $BIN
+    ok $((! $?)) "Assemble failed $t.asm"
+done
+
+${PASMO} --bin range_ok_test.asm $BIN
+cmp -s $BIN range_ok_test.check
+ok $? 'Assembled range_ok_test.asm'
 
 # End

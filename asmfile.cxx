@@ -429,7 +429,19 @@ void AsmFile::In::loadfile(size_t linepos, const std::string & filename,
             std::getline(file, line);
             ++linenum, ++realnum)
         {
-            Tokenizer tz(line, nocase);
+            Tokenizer tz;
+            try
+            {
+                tz = Tokenizer(line, nocase);
+            }
+            catch (std::runtime_error & e)
+            {
+                // Tokenizer errors (bad or out of range numbers,
+                // unclosed strings) with the line they are on.
+                outerr << "ERROR: " << e.what() << "  on line " <<
+                    realnum + 1 << " of file " << filename << '\n';
+                throw ErrorAlreadyReported();
+            }
             Token tok = tz.gettoken();
             getfile(filenum).pushline(line, tz, realnum);
             pushline(filenum, linenum);

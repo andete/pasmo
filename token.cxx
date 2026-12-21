@@ -867,10 +867,10 @@ Token Tokenizer::parsedigit(std::istream & iss, char c)
     if (* aux != '\0')
         throw invalidnumber();
 
-    // Testing: do not forbid numbers out of 16 bits range,
-    // just truncate it.
-    //if(n > 0xFFFFUL)
-    //    throw outofrange;
+    // Numbers out of 16 bits range are an error, as in the
+    // other number formats, not silently truncated.
+    if (n > 0xFFFFUL)
+        throw outofrange;
 
     return Token(static_cast <address> (n) );
 }

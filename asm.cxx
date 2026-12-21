@@ -926,6 +926,8 @@ private:
     void setcurrent(address addr);
     void skipdata(address count);
     void passlimit();
+    void deferror(const std::string & message);
+    byte checkbyte(address value);
 
     void showcode(const std::string & instruction);
     void gencode(byte code);
@@ -1144,16 +1146,15 @@ private:
     // current has run past FFFF and wrapped to 0: the next byte
     // emitted or reserved would be beyond the 64KB address space.
     bool wrapped;
-    // First line of the pass where the 64KB limit was passed.
-    bool limitpassed;
-    size_t limitpassedline;
+    // The first error found in this pass that does not stop it:
+    // reported after the last pass, when addresses and values are
+    // final.
+    bool deferred;
+    size_t deferredline;
+    std::string deferredmsg;
     // With nooverwrite: line that emitted each address in this
-    // pass, or noline, and the first address emitted again.
+    // pass, or noline.
     std::vector <size_t> emittedline;
-    bool overwritten;
-    address overwriteaddr;
-    size_t overwriteline;
-    size_t overwritefirst;
     address currentinstruction;
     address minused;
     address maxused;
@@ -1479,12 +1480,8 @@ Asm::In::In() :
     base(0),
     current(0),
     wrapped(false),
-    limitpassed(false),
-    limitpassedline(0),
-    overwritten(false),
-    overwriteaddr(0),
-    overwriteline(0),
-    overwritefirst(0),
+    deferred(false),
+    deferredline(0),
     currentinstruction(0),
     minused(65535),
     maxused(0),
@@ -1517,12 +1514,8 @@ Asm::In::In(const Asm::In & in) :
     base(0),
     current(0),
     wrapped(false),
-    limitpassed(false),
-    limitpassedline(0),
-    overwritten(false),
-    overwriteaddr(0),
-    overwriteline(0),
-    overwritefirst(0),
+    deferred(false),
+    deferredline(0),
     currentinstruction(0),
     minused(65535),
     maxused(0),
@@ -1692,15 +1685,32 @@ void Asm::In::setcurrent(address addr)
     wrapped = false;
 }
 
+void Asm::In::deferror(const std::string & message)
+{
+    // Remember only the first one, it is reported after the
+    // last pass.
+    if (! deferred)
+    {
+        deferred = true;
+        deferredline = getline();
+        deferredmsg = message;
+    }
+}
+
 void Asm::In::passlimit()
 {
-    // Remember only the first place, the error is reported
-    // after the last pass.
-    if (! limitpassed)
-    {
-        limitpassed = true;
-        limitpassedline = getline();
-    }
+    // Code or reserved space past FFFF wraps around to 0000
+    // and gives a wrong image.
+    deferror("64KB limit passed, code or data beyond FFFF");
+}
+
+byte Asm::In::checkbyte(address value)
+{
+    // A byte operand may be 0..255 or a negative -128..-1;
+    // anything else would be silently truncated.
+    if (value > 0xFF && value < 0xFF80)
+        deferror("Value " + hex4str(value) + " out of range for a byte");
+    return lobyte(value);
 }
 
 void Asm::In::gendata(byte data)
@@ -1710,12 +1720,13 @@ void Asm::In::gendata(byte data)
     if (nooverwrite)
     {
         size_t & prev = emittedline [current];
-        if (prev != noline && ! overwritten)
+        if (prev != noline)
         {
-            overwritten = true;
-            overwriteaddr = current;
-            overwritefirst = prev;
-            overwriteline = getline();
+            ostringstream oss;
+            oss << "Address " << hex4(current) << " already emitted";
+            showlineinfo(oss, prev);
+            oss << ", emitted again";
+            deferror(oss.str() );
         }
         prev = getline();
     }
@@ -2679,8 +2690,7 @@ void Asm::In::dopass()
     mapvar.clearDefl();
 
     setcurrent(base);
-    limitpassed = false;
-    overwritten = false;
+    deferred = false;
     if (nooverwrite)
         emittedline.assign(65536, noline);
     iflevel = 0;
@@ -2747,20 +2757,10 @@ void Asm::In::processfile()
             setpass(3);
             dopass();
         }
-        // Code or reserved space past FFFF wraps around to 0000
-        // and gives a wrong image: that is an error.
-        if (limitpassed)
-            throw AsmError(limitpassedline,
-                "64KB limit passed, code or data beyond FFFF");
-        if (overwritten)
-        {
-            ostringstream oss;
-            oss << "Address " << hex4(overwriteaddr) <<
-                " already emitted";
-            showlineinfo(oss, overwritefirst);
-            oss << ", emitted again";
-            throw AsmError(overwriteline, oss.str() );
-        }
+        // Errors that did not stop the pass: past the 64KB
+        // limit, overwrites, values out of range.
+        if (deferred)
+            throw AsmError(deferredline, deferredmsg);
         check();
 
         // Keep pout pointing to something valid.
@@ -3476,10 +3476,9 @@ byte Asm::In::parsedesp(Tokenizer & tz, bool bracket)
         tok = tz.gettoken();
         {
             address addr = parseexpr(false, tok, tz);
-            // We allow positive greater than 127 just in
-            // case someone uses hexadecimals such as 0FFh
-            // as offsets.
-            if (addr > 255)
+            // 128..255 would be taken as a negative offset:
+            // write ix-1, not ix+0FFh.
+            if (addr > 127)
                 throw OffsetOutOfRange(getline());
             desp = static_cast <byte> (addr);
             expectcloseindir(tz, bracket);
@@ -3664,7 +3663,7 @@ void Asm::In::dobyteimmediate(Tokenizer & tz, byte code,
         gencode(prefix);
     }
 
-    const byte bvalue = lobyte(value);
+    const byte bvalue = checkbyte(value);
     gencode(code, bvalue);
 
     showcode(instrname + ' ' + hex2str(bvalue) );
@@ -4236,7 +4235,7 @@ void Asm::In::parseLD_IrPlus(Tokenizer & tz, bool bracket, prefix_t prefix)
         checkendline(tz);
         no86();
 
-        byte n = lobyte(addr);
+        byte n = checkbyte(addr);
         gencode(prefix, 0x36, desp, n);
         showcode("LD " + nameIdesp(prefix, true, desp) + ", " +
             hex2str(n) );
@@ -5354,7 +5353,7 @@ void Asm::In::parseIN(Tokenizer & tz)
             else
             {
                 address addr = parseexpr(false, tok, tz);
-                byte b = static_cast <byte> (addr);
+                byte b = checkbyte(addr);
                 code = mode86 ? 0xE4 : 0xDB;
                 gencode(code, b);
                 showcode("IN A, (" + hex2str(b) + ')');
@@ -5391,7 +5390,7 @@ void Asm::In::parseOUT(Tokenizer & tz)
     if (tok.type() != TypeC)
     {
         const address addr = parseexpr(false, tok, tz);
-        const byte b = static_cast <byte> (addr);
+        const byte b = checkbyte(addr);
         expectcloseindir(tz, bracket);
         expectcomma(tz);
         expectA(tz);
@@ -5483,7 +5482,7 @@ void Asm::In::parseDEFB(Tokenizer & tz)
                 if (l == 1)
                 {
                     // Admit expressions like 'E' + 80H
-                    gendata(parseexpr(false, tok, tz) );
+                    gendata(checkbyte(parseexpr(false, tok, tz) ) );
                     ++count;
                     break;
                 }
@@ -5499,7 +5498,7 @@ void Asm::In::parseDEFB(Tokenizer & tz)
             ++count;
             break;
         default:
-            gendata(parseexpr(false, tok, tz) );
+            gendata(checkbyte(parseexpr(false, tok, tz) ) );
             ++count;
         }
         tok = tz.gettoken();
@@ -5556,7 +5555,7 @@ void Asm::In::parseDEFS(Tokenizer & tz)
         else
         {
             const address calcvalue = parseexpr(false, tok, tz);
-            value = static_cast <byte> (calcvalue);
+            value = checkbyte(calcvalue);
         }
         checkendline(tz);
     }
