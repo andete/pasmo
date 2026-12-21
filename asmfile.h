@@ -21,6 +21,7 @@ public:
     size_t getline() const;
     void showerrorinfo(std::ostream & os,
         size_t nline, const std::string message) const;
+    void showlineinfo(std::ostream & os, size_t nline) const;
 protected:
     void openis(size_t linepos, std::ifstream & is,
         const std::string & filename, std::ios::openmode mode) const;

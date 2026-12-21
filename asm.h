@@ -26,6 +26,7 @@ public:
     void setpass(int npass);
     void setpass3();
     void setwerror();
+    void setnooverwrite();
 
     void showerrorinfo(std::ostream & os,
         size_t nline, const std::string message) const;

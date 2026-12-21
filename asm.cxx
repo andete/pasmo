@@ -15,6 +15,7 @@
 
 #include <iostream>
 #include <fstream>
+#include <cstring>
 #include <sstream>
 #include <iomanip>
 #include <vector>
@@ -205,6 +206,8 @@ const std::string emptystr;
 enum GenCodeMode { gen80, gen86 };
 
 const address addrTRUE = 0xFFFF;
+
+const size_t noline = size_t(-1);
 const address addrFALSE = 0;
 
 // Register codes used in some instructions.
@@ -873,6 +876,7 @@ public:
     void set86();
     void setpass3();
     void setwerror();
+    void setnooverwrite();
 
     void addpredef(const std::string & predef);
     const std::string & getheadername() const;
@@ -1128,6 +1132,8 @@ private:
     bool bracketonlymode;
     bool warn8080mode;
     bool werror;
+    // --no-overwrite: emitting a byte twice is an error.
+    bool nooverwrite;
     GenCodeMode genmode;
     bool mode86;
     DebugType debugtype;
@@ -1141,6 +1147,13 @@ private:
     // First line of the pass where the 64KB limit was passed.
     bool limitpassed;
     size_t limitpassedline;
+    // With nooverwrite: line that emitted each address in this
+    // pass, or noline, and the first address emitted again.
+    std::vector <size_t> emittedline;
+    bool overwritten;
+    address overwriteaddr;
+    size_t overwriteline;
+    size_t overwritefirst;
     address currentinstruction;
     address minused;
     address maxused;
@@ -1459,6 +1472,7 @@ Asm::In::In() :
     bracketonlymode(false),
     warn8080mode(false),
     werror(false),
+    nooverwrite(false),
     genmode(gen80),
     mode86(false),
     debugtype(NoDebug),
@@ -1467,6 +1481,10 @@ Asm::In::In() :
     wrapped(false),
     limitpassed(false),
     limitpassedline(0),
+    overwritten(false),
+    overwriteaddr(0),
+    overwriteline(0),
+    overwritefirst(0),
     currentinstruction(0),
     minused(65535),
     maxused(0),
@@ -1481,6 +1499,8 @@ Asm::In::In() :
     localcount(0),
     pcurrentmframe(0)
 {
+    // Bytes never emitted inside the used range are written as 0.
+    memset(mem, 0, sizeof mem);
 }
 
 Asm::In::In(const Asm::In & in) :
@@ -1490,6 +1510,7 @@ Asm::In::In(const Asm::In & in) :
     autolocalmode(in.autolocalmode),
     bracketonlymode(in.bracketonlymode),
     warn8080mode(in.warn8080mode),
+    nooverwrite(in.nooverwrite),
     genmode(in.genmode),
     mode86(in.mode86),
     debugtype(in.debugtype),
@@ -1498,6 +1519,10 @@ Asm::In::In(const Asm::In & in) :
     wrapped(false),
     limitpassed(false),
     limitpassedline(0),
+    overwritten(false),
+    overwriteaddr(0),
+    overwriteline(0),
+    overwritefirst(0),
     currentinstruction(0),
     minused(65535),
     maxused(0),
@@ -1509,6 +1534,8 @@ Asm::In::In(const Asm::In & in) :
     localcount(0),
     pcurrentmframe(0)
 {
+    // Bytes never emitted inside the used range are written as 0.
+    memset(mem, 0, sizeof mem);
 }
 
 Asm::In::~In()
@@ -1579,6 +1606,11 @@ void Asm::In::set86()
 void Asm::In::setpass3()
 {
     lastpass = 3;
+}
+
+void Asm::In::setnooverwrite()
+{
+    nooverwrite = true;
 }
 
 void Asm::In::setwerror()
@@ -1675,6 +1707,18 @@ void Asm::In::gendata(byte data)
 {
     if (wrapped)
         passlimit();
+    if (nooverwrite)
+    {
+        size_t & prev = emittedline [current];
+        if (prev != noline && ! overwritten)
+        {
+            overwritten = true;
+            overwriteaddr = current;
+            overwritefirst = prev;
+            overwriteline = getline();
+        }
+        prev = getline();
+    }
     if (current < minused)
         minused = current;
     if (current > maxused)
@@ -2636,6 +2680,9 @@ void Asm::In::dopass()
 
     setcurrent(base);
     limitpassed = false;
+    overwritten = false;
+    if (nooverwrite)
+        emittedline.assign(65536, noline);
     iflevel = 0;
     ifstack.resize(0);
 
@@ -2705,6 +2752,15 @@ void Asm::In::processfile()
         if (limitpassed)
             throw AsmError(limitpassedline,
                 "64KB limit passed, code or data beyond FFFF");
+        if (overwritten)
+        {
+            ostringstream oss;
+            oss << "Address " << hex4(overwriteaddr) <<
+                " already emitted";
+            showlineinfo(oss, overwritefirst);
+            oss << ", emitted again";
+            throw AsmError(overwriteline, oss.str() );
+        }
         check();
 
         // Keep pout pointing to something valid.
@@ -6681,6 +6737,11 @@ void Asm::setpass(int npass)
 void Asm::setpass3()
 {
     pin->setpass3();
+}
+
+void Asm::setnooverwrite()
+{
+    pin->setnooverwrite();
 }
 
 void Asm::setwerror()

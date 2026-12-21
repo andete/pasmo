@@ -621,6 +621,11 @@ void AsmFile::showerrorinfo(std::ostream & os,
     in().showerrorinfo(os, nline, message);
 }
 
+void AsmFile::showlineinfo(std::ostream & os, size_t nline) const
+{
+    in().showlineinfo(os, nline);
+}
+
 void AsmFile::showwarning(std::ostream & os,
     size_t nline, const std::string message) const
 {

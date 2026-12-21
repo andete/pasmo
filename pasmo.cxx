@@ -76,6 +76,7 @@ const string opttzx       ("--tzx");
 const string opttzxbas    ("--tzxbas");
 const string optw8080     ("--w8080");
 const string optwerror    ("--werror");
+const string optnooverwrite ("--no-overwrite");
 
 class Options
 {
@@ -108,6 +109,7 @@ private:
     bool warn8080;
     bool mode86;
     bool werror;
+    bool nooverwrite;
     bool pass3;
 
     vector <string> includedir;
@@ -134,6 +136,7 @@ Options::Options(int argc, char * * argv) :
     warn8080(false),
     mode86(false),
     werror(false),
+    nooverwrite(false),
     pass3(false)
 {
     int argpos;
@@ -201,6 +204,8 @@ Options::Options(int argc, char * * argv) :
             mode86 = true;
         else if (arg == optwerror)
             werror = true;
+        else if (arg == optnooverwrite)
+            nooverwrite = true;
         else if (arg == optI)
         {
             ++argpos;
@@ -285,6 +290,8 @@ void Options::apply(Asm & assembler) const
         assembler.set86 ();
     if (werror)
         assembler.setwerror ();
+    if (nooverwrite)
+        assembler.setnooverwrite ();
     if (pass3)
         assembler.setpass3 ();
 

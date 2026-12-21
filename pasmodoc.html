@@ -405,6 +405,14 @@ are used. Makes easy to write programs for 8080 processor using Z80
 assembler syntax.
 </dd>
 
+<dt>--no-overwrite</dt>
+<dd>
+Error when an address is emitted twice, for example when an ORG places
+code over code or initialized DS space already emitted. Without this
+option the later bytes silently replace the earlier ones. Space
+reserved with DS n,? or DB ? is not emitted and may be filled later.
+</dd>
+
 </dl>
 
 <p>

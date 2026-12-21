@@ -36,7 +36,7 @@ assemble_failed ()
     ok $((! $?)) "Assemble failed $prog"
 }
 
-echo '1..54'
+echo '1..61'
 
 ${PASMO} all.asm $BIN
 cmp -s $BIN all.check
@@ -192,5 +192,28 @@ ok $? 'Full 64KB does not fit tap, no object file'
 
 ${PASMO} --bin limit64_ok_test.asm $BIN 2>&1 | grep -q 64KB
 ok $((! $?)) 'No 64KB message for limit64_ok_test.asm'
+
+# --no-overwrite: emitting an address twice is an error.
+
+${PASMO} --bin overwrite_code_test.asm $BIN
+ok $? 'Assembled overwrite_code_test.asm without --no-overwrite'
+
+for t in overwrite_code_test overwrite_same_test overwrite_ds_test
+do
+    rm -f $BIN
+    ${PASMO} --no-overwrite --bin $t.asm $BIN
+    ok $((! $?)) "Assemble failed $t.asm with --no-overwrite"
+done
+
+test ! -e $BIN
+ok $? 'No object file for overwrite_ds_test.asm'
+
+${PASMO} --no-overwrite --bin overwrite_ok_test.asm $BIN
+cmp -s $BIN overwrite_ok_test.check
+ok $? 'Assembled overwrite_ok_test.asm with --no-overwrite'
+
+${PASMO} --no-overwrite --bin overwrite_code_test.asm $BIN 2>&1 |
+    grep -q 'Address 0001 already emitted on line 4 of file overwrite_code_test.asm, emitted again  on line 7 of file overwrite_code_test.asm'
+ok $? 'Overwrite error names both lines'
 
 # End
