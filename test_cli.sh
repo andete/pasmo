@@ -36,7 +36,7 @@ assemble_failed ()
     ok $((! $?)) "Assemble failed $prog"
 }
 
-echo '1..72'
+echo '1..83'
 
 ${PASMO} all.asm $BIN
 cmp -s $BIN all.check
@@ -229,5 +229,48 @@ done
 ${PASMO} --bin range_ok_test.asm $BIN
 cmp -s $BIN range_ok_test.check
 ok $? 'Assembled range_ok_test.asm'
+
+# Robustness: recursion, LOCAL placement, shift counts.
+
+${PASMO} --bin include_self_test.asm $BIN
+ok $((! $?)) 'Assemble failed include_self_test.asm'
+
+${PASMO} --bin include_cycle_test.asm $BIN
+ok $((! $?)) 'Assemble failed include_cycle_test.asm'
+
+${PASMO} --bin macro_recursive_test.asm $BIN > /dev/null 2>&1
+ok $((! $?)) 'Assemble failed macro_recursive_test.asm'
+
+${PASMO} --bin macro_deep_test.asm $BIN
+test $? -eq 0 && test $(wc -c < $BIN) -eq 500
+ok $? 'Assembled macro_deep_test.asm'
+
+${PASMO} --bin local_outside_test.asm $BIN 2>&1 | grep -q 'LOCAL outside of PROC or MACRO'
+ok $? 'Assemble failed local_outside_test.asm'
+
+${PASMO} --bin shift_test.asm $BIN
+cmp -s $BIN shift_test.check
+ok $? 'Assembled shift_test.asm'
+
+${PASMO} --bin include_self_test.asm $BIN 2>&1 | grep -q "Recursive INCLUDE of 'include_self_test.asm'"
+ok $? 'Recursive INCLUDE message'
+
+${PASMO} --bin macro_end_test.asm $BIN 2>&1 | grep -q '^ERROR: MACRO without ENDM'
+ok $? 'END inside a macro is a source error'
+
+${PASMO} --bin sharp_test.asm $BIN 2>&1 | grep -q '^ERROR: Invalid use of ##  on line 3'
+ok $? 'Invalid ## is a source error'
+
+# Intel HEX near the top of memory: no data used to be written
+# when code ended at FFFF, and the output never ended just below.
+
+${PASMO} --hex hex_top_test.asm asmtested.hex
+cmp -s asmtested.hex hex_top_test.check
+ok $? 'Generate hex up to FFFF'
+
+${PASMO} --hex hex_wrap_test.asm asmtested.hex
+cmp -s asmtested.hex hex_wrap_test.check
+ok $? 'Generate hex ending below FFFF'
+rm -f asmtested.hex
 
 # End

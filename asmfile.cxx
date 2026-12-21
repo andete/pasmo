@@ -59,6 +59,10 @@ class FileRef
     filelines_t lines;
     const size_t l_begin;
     size_t l_end;
+public:
+    // l_end while the file is still being loaded.
+    static const size_t stillloading = size_t(-1);
+private:
 
     FileLine & line(size_t n);
     const FileLine & line(size_t n) const;
@@ -140,7 +144,8 @@ const std::string & FileLine::getstrline() const
 
 FileRef::FileRef(const std::string & name, size_t linebeg) :
     filename(name),
-    l_begin(linebeg)
+    l_begin(linebeg),
+    l_end(stillloading)
 { }
 
 void FileRef::setend(size_t n)
@@ -241,6 +246,8 @@ private:
     LineContent & getline(size_t n);
 
     size_t numrefs;
+    // Nesting of INCLUDE while loading, to stop recursive INCLUDE.
+    size_t includedepth;
 
     typedef std::vector <LineContent> vlinecont_t;
     vlinecont_t vlinecont;
@@ -259,6 +266,7 @@ private:
 AsmFile::In::In()
 {
     numrefs = 1;
+    includedepth = 0;
 }
 
 void AsmFile::In::addref()
@@ -404,9 +412,26 @@ void AsmFile::In::loadfile(size_t linepos, const std::string & filename,
             [& filename] (const auto & ref) { return ref.name() == filename; } );
     if (oldref != vfileref.end())
     {
+        // Its end is not known yet while it is loading: the file
+        // includes itself, directly or through other files.
+        if (oldref->lineend() == FileRef::stillloading)
+            throw AsmError(linepos,
+                "Recursive INCLUDE of '" + filename + "'");
         copyfile(*oldref, outverb);
         return;
     }
+
+    // A file that includes itself, directly or not, would be
+    // loaded forever.
+    if (includedepth >= 64)
+        throw AsmError(linepos,
+            "INCLUDE nested too deep (recursive INCLUDE?)");
+    struct DepthGuard
+    {
+        size_t & d;
+        DepthGuard(size_t & d_n) : d(d_n) { ++d; }
+        ~DepthGuard() { --d; }
+    } depthguard(includedepth);
 
     // Load the file in memory.
 

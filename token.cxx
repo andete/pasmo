@@ -455,7 +455,8 @@ Tokenizer::Tokenizer(bool nocase_n) :
 }
 
 Tokenizer::Tokenizer(TypeToken ttok, const std::string & sn) :
-    endpassed(0)
+    endpassed(0),
+    nocase(false)
 {
     tokenlist.push_back(Token(ttok, sn) );
     current = tokenlist.begin();

@@ -122,7 +122,6 @@ logic_error LocalNotExist("Trying to use a non existent local level");
 logic_error LocalNotExpected("Unexpected local block encountered");
 logic_error InvalidPassValue("Invalid value of pass");
 logic_error UnexpectedMACRO("Unexpected MACRO found");
-logic_error MACROLostENDM("Unexpected MACRO without ENDM");
 
 //**************************************************************
 
@@ -138,7 +137,6 @@ runtime_error InvalidPredefineValue(size_t /*linepos*/)
 
 runtime_error InvalidPredefineSyntax("Syntax error in predefined symbol");
 
-runtime_error InvalidSharpSharp("Invalid use of ##");
 
 //runtime_error REPTwithoutENDM("REPT without ENDM");
 AsmError REPTwithoutENDM(size_t posline)
@@ -208,6 +206,9 @@ enum GenCodeMode { gen80, gen86 };
 const address addrTRUE = 0xFFFF;
 
 const size_t noline = size_t(-1);
+
+// Deeper macro expansions are taken as endless recursion.
+const size_t maxmacrodepth = 1000;
 const address addrFALSE = 0;
 
 // Register codes used in some instructions.
@@ -1165,6 +1166,9 @@ private:
 
     // iflevel is needed to control IF and MACRO interactions
     size_t iflevel;
+    // Nesting of macro expansions, to stop endless recursion
+    // before it overflows the stack.
+    size_t macrodepth;
     std::vector <size_t> ifstack;
 
     // ********** Symbol tables ************
@@ -1498,6 +1502,7 @@ Asm::In::In() :
 {
     // Bytes never emitted inside the used range are written as 0.
     memset(mem, 0, sizeof mem);
+    macrodepth = 0;
 }
 
 Asm::In::In(const Asm::In & in) :
@@ -1529,6 +1534,7 @@ Asm::In::In(const Asm::In & in) :
 {
     // Bytes never emitted inside the used range are written as 0.
     memset(mem, 0, sizeof mem);
+    macrodepth = 0;
 }
 
 Asm::In::~In()
@@ -2031,11 +2037,13 @@ void Asm::In::parsemuldiv(Tokenizer & tz, address & result,
             break;
         case TypeSHL:
         case TypeShlOp:
-            result<<= guard;
+            // Shifting by the width or more is undefined in C++:
+            // all bits are shifted out.
+            result = guard >= 16 ? 0 : address(result << guard);
             break;
         case TypeSHR:
         case TypeShrOp:
-            result>>= guard;
+            result = guard >= 16 ? 0 : address(result >> guard);
             break;
         default:
             throw UnexpectedError();
@@ -3133,6 +3141,8 @@ void Asm::In::parseLOCAL(Tokenizer & tz)
     if (autolocalmode)
         finishautolocal();
 
+    if (localstack.empty() )
+        throw AsmError(getline(), "LOCAL outside of PROC or MACRO");
     LocalLevel * plocal = localstack.top();
     std::vector <std::string> varname;
     for (;;)
@@ -5767,6 +5777,10 @@ MacroFrameBase::MacroFrameBase(Asm::In & asmin_n,
     pprevmframe(asmin.getmframe() )
 {
     TRMACRO("MacroFrameBase " << arguments.size() << '\n');
+    if (asmin.macrodepth >= maxmacrodepth)
+        throw AsmError(expandline,
+            "Macro expansion nested too deep (recursive macro?)");
+    ++asmin.macrodepth;
     MacroLevel * const pproc = new MacroLevel(asmin);
     asmin.localstack.push(pproc);
 
@@ -5905,11 +5919,11 @@ Tokenizer MacroFrameMacro::substparams(Tokenizer & tz)
         if (tt == TypeSharpSharp)
         {
             if (last.type() == TypeUndef)
-                throw InvalidSharpSharp;
+                throw AsmError(asmin.getline(), "Invalid use of ##");
             std::string str(last.str() );
             tok = tzaux.gettoken();
             if (tok.type() == TypeEndLine)
-                throw InvalidSharpSharp;
+                throw AsmError(asmin.getline(), "Invalid use of ##");
             str+= tok.str();
             last = Token(TypeIdentifier, str);
         }
@@ -5982,8 +5996,10 @@ void Asm::In::expandMACRO(const std::string & name,
                 parseline(tzsubst);
             }
         }
+        // The macro body ran to the end of the source: report
+        // it as a source error, not as an internal one.
         if (passeof() )
-            throw MACROLostENDM;
+            throw AsmError(mframe.getexpandline(), "MACRO without ENDM");
     }
     catch (...)
     {
@@ -6329,15 +6345,17 @@ void Asm::In::emithex(std::ostream & out)
 {
     message_emit("Intel HEX");
 
-    const address end = maxused + 1;
-    for (address addr = minused; addr < end; addr += 16)
+    // Counted in size_t: with 16-bit counters the loop never
+    // ended when the code reached the top of memory.
+    const size_t end = getfullcodesize() == 0 ? 0 : size_t(maxused) + 1;
+    for (size_t addr = minused; addr < end; addr += 16)
     {
-        address len = end - addr;
+        size_t len = end - addr;
         if (len > 16)
             len = 16;
-        out << ':' << hex2(lobyte(len) ) << hex4(addr) << "00";
+        out << ':' << hex2(lobyte(len) ) << hex4(address(addr) ) << "00";
         byte sum = len + ( (addr >> 8) & 0xFF) + (addr & 0xFF);
-        for (address j = 0; j < len; ++j)
+        for (size_t j = 0; j < len; ++j)
         {
             const byte b = mem [addr + j];
             out << hex2(b);
@@ -6416,10 +6434,10 @@ void Asm::In::emitprl(std::ostream & out)
     #if DEBUG_PRL
     cerr << "building prl relocation bitmap\n";
     #endif
-    for (address i = minused; i <= maxused; ++i)
+    for (size_t i = minused; i <= maxused; ++i)
     {
         const byte b = mem [i];
-        const byte b2 = asmoff.mem [i + off];
+        const byte b2 = asmoff.mem [address(i + off)];
         if (b != b2)
         {
             if (b2 - b != off / 256)
@@ -6570,15 +6588,16 @@ void Asm::In::emitsdrel(std::ostream & out)
                     " Def" << hex4(it->second.getvalue()) << '\n';
     }
     int tsize = 0;
-    for (address i = minused; i <= maxused; ++i)
+    for (size_t i = minused; i <= maxused; ++i)
     {
         const byte b = mem [i];
-        const byte b2 = asmoff.mem [i + RELOC_OFFSET];
+        const byte b2 = asmoff.mem [address(i + RELOC_OFFSET)];
         if (b != b2)
         {
-            const byte bh = mem [i + 1];
+            const byte bh = mem [address(i + 1)];
             const address w = b | (bh << 8);
-            const address w2 = b2 | (asmoff.mem[i + RELOC_OFFSET + 1] << 8);
+            const address w2 = b2 |
+                (asmoff.mem [address(i + RELOC_OFFSET + 1)] << 8);
             if (w2 - w != RELOC_OFFSET)
             {
                 * perr << "w = " << hex4(w) <<
@@ -7078,6 +7097,7 @@ LocalLevel::~LocalLevel()
 pasmo_impl::MacroFrameBase::~MacroFrameBase()
 {
     TRMACRO("Exit macro frame\n");
+    --asmin.macrodepth;
     // Clear the local frame, including unclosed PROCs and autolocals.
     while (dynamic_cast <MacroLevel *> (asmin.localstack.top() ) == nullptr)
         asmin.localstack.pop();
