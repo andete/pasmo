@@ -1,3 +1,41 @@
+	Version 0.5.5-strict.1
+
+First release of a modified version of Pasmo 0.5.5 with stricter error
+checking (https://github.com/andete/pasmo). It adds no directives or
+syntax: source that assembles with it also assembles with Pasmo 0.5.5.
+
+Source that used to assemble with wrong results can now fail:
+
+- Code, data or reserved space past FFFF is an error. It wrapped around
+to 0000, with at most a warning.
+
+- Byte values outside -128..255 are an error. They were truncated.
+
+- IX and IY offsets +128 to +255 are an error. They were taken as
+negative offsets: write ix-1, not ix+0FFh.
+
+- Numbers above FFFF are an error in all formats. Decimal numbers and
+those with a suffix, as 10000h, were truncated.
+
+New option --no-overwrite: error when an address is emitted twice.
+
+Fixed --hex output for code ending near FFFF: it was endless or had no
+data.
+
+Fixed --bin output of a full 64KB image, that was empty, and of source
+without code, that wrote two bytes.
+
+Shifts by 16 or more give 0. The result depended on the processor.
+
+Recursive INCLUDE and endless macro recursion are errors, not a hang and
+a crash.
+
+Errors in number formats show the file and line. LOCAL outside of PROC
+or MACRO, END inside a macro and invalid use of ## are no longer
+reported as internal errors.
+
+An object file that can not be completed is removed.
+
 	Version 0.5.5
 
 Options --sdrel for sdcc linker .rel format and --trs for trs-80 cmd format.
